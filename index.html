@@ -47,7 +47,7 @@ const current=videos[active],other=videos[1-active];say('Processando '+(i+1)+' d
 let nextInfo=null;
 if(i+1<chosen.length){try{nextInfo=await setSource(other,chosen[i+1]);urls.push(nextInfo.url)}catch(e){throw e}}
 await playThreeSeconds(current,ctx,canvas,i,chosen.length,()=>{});
-if(nextInfo){active=1-active;const incoming=videos[active];incoming.currentTime=0;await incoming.play();current.pause();paint(incoming,ctx,canvas)}
+if(nextInfo){active=1-active;const incoming=videos[active];incoming.pause();incoming.currentTime=0;current.pause();paint(incoming,ctx,canvas)}
 }
 rec.stop();await stopped;cancelAnimationFrame(frameId);urls.forEach(URL.revokeObjectURL);
 const blob=new Blob(chunks,{type:rec.mimeType||'video/webm'});if(blob.size<1000)throw new Error('O arquivo final ficou vazio. Tente vídeos MP4/H.264.');
