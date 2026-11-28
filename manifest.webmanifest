@@ -1,0 +1,1 @@
+{"name":"Corta 3s — Corta e Junta Vídeos","short_name":"Corta 3s","start_url":"./","scope":"./","display":"standalone","background_color":"#0b1020","theme_color":"#101827","description":"Recorta os primeiros três segundos de cada vídeo e une tudo em um arquivo.","icons":[{"src":"./icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]}
