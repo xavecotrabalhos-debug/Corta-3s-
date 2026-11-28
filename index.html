@@ -14,47 +14,84 @@ main{max-width:620px;margin:0 auto;padding:18px 0 32px}.head{display:flex;align-
 </style></head><body><main>
 <header class="head"><div class="logo">✂</div><div><h1>Corta 3s</h1><p>Recorte e junção de vídeos no seu celular</p></div></header>
 <section class="card"><h2>1. Selecione os vídeos</h2><p class="hint">Escolha vários vídeos da galeria. Você poderá mudar a ordem antes de juntar.</p><label class="filepick" for="files">＋ Escolher vídeos</label><input id="files" type="file" accept="video/*" multiple><ul class="items" id="items"></ul></section>
-<section class="card"><h2>2. Criar vídeo único</h2><p class="hint">O app junta os primeiros 3 segundos de cada vídeo. O processamento acontece no aparelho; seus arquivos não são enviados para servidores.</p><button class="btn primary" id="start" disabled>RECORTAR E JUNTAR</button><div class="progress" id="progress"><div class="fill" id="fill"></div></div><div class="status" id="status">Selecione pelo menos um vídeo para começar.</div></section>
+<section class="card"><h2>2. Criar vídeo único</h2><p class="hint">O app junta os primeiros 3 segundos de cada vídeo. O FFmpeg processa e junta os vídeos diretamente no seu aparelho. Os arquivos não são enviados para servidores.</p><button class="btn primary" id="start" disabled>RECORTAR E JUNTAR</button><div class="progress" id="progress"><div class="fill" id="fill"></div></div><div class="status" id="status">Selecione pelo menos um vídeo para começar.</div></section>
 <section class="card result" id="result"><span class="pill">Vídeo pronto</span><h2>3. Assista e salve</h2><video id="preview" controls playsinline></video><button class="btn primary" id="download">BAIXAR VÍDEO FINAL</button><button class="btn secondary" id="reset">Começar novamente</button></section>
-<p class="foot">Dica: para melhor desempenho, feche outros apps e mantenha esta página aberta durante a exportação. O arquivo final é WebM.</p>
+<p class="foot">Dica: para melhor desempenho, feche outros apps e mantenha esta página aberta durante a exportação. Exportação MP4 com FFmpeg no próprio navegador. O primeiro uso baixa os componentes do FFmpeg.</p>
 </main>
+<script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/umd/ffmpeg.js"></script>
 <script>
-const $=id=>document.getElementById(id);let chosen=[],finalUrl=null,busy=false,frameId=0;
+const $=id=>document.getElementById(id);
+let chosen=[],finalUrl=null,busy=false,ffmpeg=null,ffmpegLoading=null,logHandler=null;
 const files=$('files'),items=$('items'),start=$('start'),status=$('status');
 function say(t,p){status.textContent=t;if(p!==undefined){$('progress').style.display='block';$('fill').style.width=Math.max(0,Math.min(100,p))+'%';}}
 function render(){items.innerHTML='';chosen.forEach((f,i)=>{const li=document.createElement('li'),name=document.createElement('span'),size=document.createElement('span');name.className='file-name';name.textContent=(i+1)+'. '+f.name;size.className='size';size.textContent=(f.size/1048576).toFixed(1)+' MB';const mk=(txt,title,disabled,fn,cls='')=>{const b=document.createElement('button');b.className='smallbtn '+cls;b.textContent=txt;b.title=title;b.disabled=disabled;b.onclick=fn;return b};li.append(name,size,mk('↑','Mover para cima',i===0,()=>{[chosen[i-1],chosen[i]]=[chosen[i],chosen[i-1]];render()}),mk('↓','Mover para baixo',i===chosen.length-1,()=>{[chosen[i+1],chosen[i]]=[chosen[i],chosen[i+1]];render()}),mk('×','Remover',false,()=>{chosen.splice(i,1);render()},'remove'));items.append(li)});start.disabled=!chosen.length||busy}
 files.addEventListener('change',()=>{chosen=Array.from(files.files||[]);$('result').style.display='none';render();say(chosen.length+' vídeo(s) selecionado(s). Ajuste a ordem se necessário.')});
-function once(target,event){return new Promise((resolve,reject)=>{const ok=()=>{clean();resolve()},bad=()=>{clean();reject(new Error('Não foi possível decodificar um dos vídeos.'))},clean=()=>{target.removeEventListener(event,ok);target.removeEventListener('error',bad)};target.addEventListener(event,ok,{once:true});target.addEventListener('error',bad,{once:true})})}
-async function ready(v){if(v.readyState>=2)return;await once(v,'loadeddata')}
-function setSource(v,file){return new Promise((resolve,reject)=>{const url=URL.createObjectURL(file);const clean=()=>{v.removeEventListener('loadeddata',ok);v.removeEventListener('error',bad)};const ok=()=>{clean();resolve({url,duration:Number.isFinite(v.duration)?v.duration:3})};const bad=()=>{clean();URL.revokeObjectURL(url);reject(new Error('Falha ao abrir '+file.name))};v.addEventListener('loadeddata',ok,{once:true});v.addEventListener('error',bad,{once:true});v.preload='auto';v.playsInline=true;v.muted=false;v.src=url;v.load()})}
-function paint(video,ctx,canvas){ctx.fillStyle='#000';ctx.fillRect(0,0,canvas.width,canvas.height);if(video.readyState<2||!video.videoWidth)return;const scale=Math.min(canvas.width/video.videoWidth,canvas.height/video.videoHeight);const w=video.videoWidth*scale,h=video.videoHeight*scale;ctx.drawImage(video,(canvas.width-w)/2,(canvas.height-h)/2,w,h)}
-function nextFrame(){return new Promise(resolve=>requestAnimationFrame(resolve))}
-async function playThreeSeconds(v,ctx,canvas,index,total,onFrame){v.currentTime=0;await ready(v);await v.play();const limit=Math.min(3,Number.isFinite(v.duration)?v.duration:3);let last=performance.now();while(!v.ended&&v.currentTime<limit-.015){paint(v,ctx,canvas);const now=performance.now();if(now-last>1000)last=now;onFrame();await nextFrame()}paint(v,ctx,canvas);v.pause()}
-async function makeVideo(){if(busy||!chosen.length)return;busy=true;render();$('result').style.display='none';if(finalUrl){URL.revokeObjectURL(finalUrl);finalUrl=null}
-const videos=[document.createElement('video'),document.createElement('video')];videos.forEach(v=>{v.preload='auto';v.playsInline=true;v.style.cssText='position:fixed;left:-9999px;top:0;width:2px;height:2px;opacity:.01';document.body.append(v)});
-const canvas=document.createElement('canvas');canvas.width=1280;canvas.height=720;const ctx=canvas.getContext('2d',{alpha:false,desynchronized:true});let ac=null,rec=null,urls=[],active=0;
-try{
-if(!canvas.captureStream||!window.MediaRecorder)throw new Error('Atualize o Chrome para exportar vídeos.');
-say('Preparando o primeiro vídeo…',0);const first=await setSource(videos[0],chosen[0]);urls.push(first.url);
-const scale=Math.min(1,1920/Math.max(videos[0].videoWidth||1280,videos[0].videoHeight||720));canvas.width=Math.max(2,Math.round((videos[0].videoWidth||1280)*scale/2)*2);canvas.height=Math.max(2,Math.round((videos[0].videoHeight||720)*scale/2)*2);
-let audioDest=null,audioSources=[];
-try{const AC=window.AudioContext||window.webkitAudioContext;if(AC){ac=new AC();audioDest=ac.createMediaStreamDestination();videos.forEach(v=>{try{const s=ac.createMediaElementSource(v);s.connect(audioDest);audioSources.push(s)}catch{}});await ac.resume()}}catch(e){console.warn('Áudio:',e)}
-const stream=canvas.captureStream(30);if(audioDest)audioDest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
-const mime=['video/webm;codecs=vp8,opus','video/webm;codecs=vp9,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));if(!mime)throw new Error('Este navegador não suporta exportação WebM.');
-const chunks=[];rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:3500000,audioBitsPerSecond:128000});rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};const stopped=new Promise((resolve,reject)=>{rec.onstop=resolve;rec.onerror=()=>reject(new Error('A gravação foi interrompida.'))});paint(videos[0],ctx,canvas);rec.start(1000);
-for(let i=0;i<chosen.length;i++){
-const current=videos[active],other=videos[1-active];say('Processando '+(i+1)+' de '+chosen.length+': '+chosen[i].name,Math.round(i/chosen.length*100));
-let nextInfo=null;
-if(i+1<chosen.length){try{nextInfo=await setSource(other,chosen[i+1]);urls.push(nextInfo.url)}catch(e){throw e}}
-await playThreeSeconds(current,ctx,canvas,i,chosen.length,()=>{});
-if(nextInfo){active=1-active;const incoming=videos[active];incoming.pause();incoming.currentTime=0;current.pause();paint(incoming,ctx,canvas)}
+const CDN='https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd/';
+async function blobURL(url,type){const r=await fetch(url);if(!r.ok)throw new Error('Não foi possível baixar o componente do FFmpeg.');return URL.createObjectURL(new Blob([await r.arrayBuffer()],{type}));}
+async function loadFFmpeg(){
+ if(ffmpeg&&ffmpeg.loaded)return ffmpeg;if(ffmpegLoading)return ffmpegLoading;
+ ffmpegLoading=(async()=>{
+  if(!window.FFmpegWASM)throw new Error('Biblioteca FFmpeg não carregou. Verifique a internet e tente novamente.');
+  const {FFmpeg}=window.FFmpegWASM;ffmpeg=new FFmpeg();
+  ffmpeg.on('log',({message})=>{if(logHandler)logHandler(message)});
+  ffmpeg.on('progress',({progress})=>{if(busy&&Number.isFinite(progress))say('Processando vídeo…',Math.max(1,Math.min(98,Math.round(progress*100))))});
+  const coreURL=await blobURL(CDN+'ffmpeg-core.js','text/javascript');
+  const wasmURL=await blobURL(CDN+'ffmpeg-core.wasm','application/wasm');
+  await ffmpeg.load({coreURL,wasmURL});
+  return ffmpeg;
+ })();
+ try{return await ffmpegLoading}finally{ffmpegLoading=null}
 }
-rec.stop();await stopped;cancelAnimationFrame(frameId);urls.forEach(URL.revokeObjectURL);
-const blob=new Blob(chunks,{type:rec.mimeType||'video/webm'});if(blob.size<1000)throw new Error('O arquivo final ficou vazio. Tente vídeos MP4/H.264.');
-finalUrl=URL.createObjectURL(blob);$('preview').src=finalUrl;$('result').style.display='block';say('Concluído! '+chosen.length+' trecho(s) reunidos. Tamanho: '+(blob.size/1048576).toFixed(1)+' MB.',100);$('result').scrollIntoView({behavior:'smooth',block:'start'});
-$('download').onclick=()=>{const a=document.createElement('a');a.href=finalUrl;a.download='corta-3s-'+Date.now()+'.webm';document.body.append(a);a.click();a.remove()}
-}catch(e){console.error(e);if(rec&&rec.state!=='inactive'){try{rec.stop()}catch{}}cancelAnimationFrame(frameId);urls.forEach(URL.revokeObjectURL);say('Não foi possível concluir: '+(e.message||'erro inesperado'))}
-finally{busy=false;render();videos.forEach(v=>{v.pause();v.removeAttribute('src');v.load();v.remove()});if(ac){try{await ac.close()}catch{}}}}
-start.addEventListener('click',makeVideo);$('reset').addEventListener('click',()=>{chosen=[];files.value='';if(finalUrl)URL.revokeObjectURL(finalUrl);finalUrl=null;$('preview').removeAttribute('src');$('result').style.display='none';$('progress').style.display='none';$('fill').style.width='0';say('Selecione pelo menos um vídeo para começar.');render();window.scrollTo({top:0,behavior:'smooth'})});
+function safeName(i){return 'clip_'+String(i).padStart(4,'0')+'.mp4'}
+async function hasAudio(engine,name){
+ let found=false;const old=logHandler;logHandler=m=>{if(/Audio:/.test(m))found=true};
+ try{await engine.exec(['-hide_banner','-i',name])}catch{}
+ logHandler=old;return found;
+}
+async function makeVideo(){
+ if(busy||!chosen.length)return;busy=true;render();$('result').style.display='none';
+ if(finalUrl){URL.revokeObjectURL(finalUrl);finalUrl=null}
+ const engineFiles=[];let listCreated=false;
+ try{
+  const totalBytes=chosen.reduce((s,f)=>s+f.size,0);
+  if(chosen.length>12)throw new Error('Para evitar falta de memória no celular, selecione no máximo 12 vídeos por vez.');
+  if(totalBytes>700*1024*1024)throw new Error('Os vídeos somam mais de 700 MB. Reduza a quantidade ou use arquivos menores neste aparelho.');
+  say('Carregando FFmpeg pela primeira vez. Aguarde…',1);
+  const engine=await loadFFmpeg();
+  const names=[];
+  for(let i=0;i<chosen.length;i++){
+   const f=chosen[i],input='input_'+i+'.'+((f.name.split('.').pop()||'mp4').replace(/[^a-z0-9]/gi,'').slice(0,6)||'mp4'));
+   const bytes=new Uint8Array(await f.arrayBuffer());await engine.writeFile(input,bytes);engineFiles.push(input);
+   say('Preparando '+(i+1)+' de '+chosen.length+': '+f.name,Math.round((i/chosen.length)*10)+2);
+   const audio=await hasAudio(engine,input);
+   const out=safeName(i);
+   const args=['-y','-ss','0','-i',input,'-t','3'];
+   if(!audio)args.push('-f','lavfi','-i','anullsrc=channel_layout=stereo:sample_rate=44100','-shortest');
+   args.push('-map','0:v:0');if(audio)args.push('-map','0:a:0');else args.push('-map','1:a:0');
+   args.push('-vf','scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30','-c:v','libx264','-preset','ultrafast','-crf','27','-pix_fmt','yuv420p','-c:a','aac','-b:a','128k','-ar','44100','-ac','2','-t','3','-movflags','+faststart',out);
+   say('Cortando trecho '+(i+1)+' de '+chosen.length,10+Math.round(i/chosen.length*75));
+   const code=await engine.exec(args);if(code!==0)throw new Error('Falha ao cortar '+f.name+'. Tente um vídeo MP4 ou MOV.');
+   names.push(out);engineFiles.push(out);
+  }
+  const list=names.map(n=>"file '"+n+"'").join('\n');
+  await engine.writeFile('concat.txt',new TextEncoder().encode(list));listCreated=true;
+  say('Juntando os trechos e criando MP4…',88);
+  const code=await engine.exec(['-y','-f','concat','-safe','0','-i','concat.txt','-c','copy','-movflags','+faststart','corta-3s-final.mp4']);
+  if(code!==0)throw new Error('Não foi possível unir os trechos.');
+  const data=await engine.readFile('corta-3s-final.mp4');
+  if(!data||data.length<1000)throw new Error('O arquivo final ficou vazio.');
+  const blob=new Blob([data.buffer],{type:'video/mp4'});finalUrl=URL.createObjectURL(blob);
+  $('preview').src=finalUrl;$('result').style.display='block';
+  say('Concluído! '+chosen.length+' trecho(s) reunidos em MP4. Tamanho: '+(blob.size/1048576).toFixed(1)+' MB.',100);
+  $('result').scrollIntoView({behavior:'smooth',block:'start'});
+  $('download').onclick=()=>{const a=document.createElement('a');a.href=finalUrl;a.download='corta-3s-'+Date.now()+'.mp4';document.body.append(a);a.click();a.remove()};
+ }catch(e){console.error(e);say('Não foi possível concluir: '+(e.message||'erro inesperado'))}
+ finally{
+  if(ffmpeg&&ffmpeg.loaded){for(const n of engineFiles.concat(listCreated?['concat.txt']:[],'corta-3s-final.mp4')){try{await ffmpeg.deleteFile(n)}catch{}}}
+  busy=false;render();
+ }
+}
+start.addEventListener('click',makeVideo);
+$('reset').addEventListener('click',()=>{chosen=[];files.value='';if(finalUrl)URL.revokeObjectURL(finalUrl);finalUrl=null;$('preview').removeAttribute('src');$('result').style.display='none';$('progress').style.display='none';$('fill').style.width='0';say('Selecione pelo menos um vídeo para começar.');render();window.scrollTo({top:0,behavior:'smooth'})});
 if('serviceWorker'in navigator&&location.protocol.startsWith('http'))window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(console.warn));render();
 </script></body></html>
